@@ -1,8 +1,18 @@
 # AI Training VS Inference
  
-Trains a small neural network on the scikit-learn digits dataset. It saves a checkpoint every 5 epochs, so an interrupted run resumes where it left off, both locally and as Kubernetes job.
+Trains a small neural network to recognize handwritten digits, then serves it over HTTP. The goal is to compare how both workloads behave:
+
+| | Training | Inference |
+|---|---|---|
+| Script | `digits/train.py` | `digits/server.py` |
+| Lifetime | Runs until it finishes | Runs until it's stopped |
+| Work | 60 passes over the dataset | One pass per request |
+| Access to `/models` | Writes the checkpoint and weights | Only reads the weights |
+| After a crash | Resumes from the last checkpoint | Reloads the weights and keeps serving |
+
+Training saves a checkpoint every 5 epochs, so an interrupted run resumes where it left off, both locally and as a Kubernetes Job.
  
-## Run with Python
+## Train with Python
  
 Tested with Python 3.13.
  
@@ -16,7 +26,7 @@ export MODEL_DIR=./models
 python digits/train.py
 ```
  
-## Run with Docker
+## Train with Docker
  
 ```bash
 docker build -f Dockerfile.train -t digits-train:0.1.0 .
@@ -40,12 +50,47 @@ docker run --rm -v digits-models:/models digits-train:0.1.0
  
 The first line should be `Resuming from checkpoint at epoch 10`, or the last multiple of 5 that was saved.
 
-## Run on Kubernetes
+## Run the inference server
+
+Train the model first: the server needs the exported weights and doesn't start without them.
+
+With Python, using the weights in `./models`:
+
+```bash
+MODEL_DIR=./models python digits/server.py
+```
+
+Or with Docker, using the weights in the `digits-models` volume:
+
+```bash
+docker build -f Dockerfile.inference -t digits-inference:0.1.0 .
+docker run --rm --name inference -p 8000:8000 -v digits-models:/models:ro digits-inference:0.1.0
+```
+
+Send it an image from another terminal. Each image is 64 pixels (8x8) with values from 0 to 16:
+
+```bash
+curl -sS localhost:8000/predict -d '{"pixels": [0,0,2,12,12,12,9,2,0,0,9,15,12,13,16,5,0,0,12,8,0,8,10,0,0,1,16,3,3,15,2,0,0,1,3,0,12,7,0,0,0,0,0,4,13,0,0,0,0,0,0,13,9,0,0,0,0,0,3,15,3,0,0,0]}'
+```
+
+The response looks like this; `pod` is the name of the container or pod that answered:
+
+```json
+{"digit": 7, "confidence": 0.999, "inference_ms": 0.49, "pod": "2e7182c59a60"}
+```
+
+| Request | Response |
+|---|---|
+| `GET /healthz` | `200` once the weights are loaded |
+| `POST /predict` | `200` with the prediction, or `400` if the input isn't valid |
+
+The weights are only read at startup, so restart the server after training again.
+
+## Train on Kubernetes
  
 | File | Purpose |
 |---|---|
-| `k8s/pv.yaml` | 1Gi `hostPath` volume at `/opt/models` on the node |
-| `k8s/pvc.yaml` | Claim that gives the Job access to that volume |
+| `k8s/storage.yaml` | 1Gi `hostPath` volume at `/opt/models` on the node, and the claim that gives the Job access to it |
 | `k8s/job.yaml` | Runs the training, with up to 3 retries |
  
 Start the training and follow it:
@@ -93,8 +138,8 @@ Log in with a classic personal access token that has the `write:packages` scope,
  
 | Variable | Default | Description |
 |---|---|---|
-| `EPOCHS` | `60` | Total number of epochs |
-| `HIDDEN_LAYERS` | `2048,1024` | Hidden layer sizes; use `128,64` for quick runs |
+| `EPOCHS` | `60` | Total number of epochs (training only) |
+| `HIDDEN_LAYERS` | `2048,1024` | Hidden layer sizes; use `128,64` for quick runs (training only) |
 | `MODEL_DIR` | `/models` | Where the checkpoint and weights are stored |
  
 If you change `HIDDEN_LAYERS`, delete the existing checkpoint first; otherwise the script stops with an error.
