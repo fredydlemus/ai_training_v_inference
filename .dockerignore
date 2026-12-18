@@ -1,2 +1,3 @@
 !requirements.txt
 !digits/train.py
+!digits/server.py
