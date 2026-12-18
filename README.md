@@ -19,7 +19,7 @@ python digits/train.py
 ## Run with Docker
  
 ```bash
-docker build -t digits-train:0.1.0 .
+docker build -f Dockerfile.train -t digits-train:0.1.0 .
 docker run --name t1 -v digits-models:/models digits-train:0.1.0
 ```
  
@@ -83,7 +83,7 @@ If you change the code, push the image to your own registry. For example, on Git
 export IMAGE=ghcr.io/<your-github-username>/digits-train:0.1.0
  
 docker login ghcr.io -u <your-github-username>
-docker build --platform linux/amd64 -t "$IMAGE" .
+docker build --platform linux/amd64 -f Dockerfile.train -t "$IMAGE" .
 docker push "$IMAGE"
 ```
  
