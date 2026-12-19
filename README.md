@@ -5,10 +5,11 @@ Trains a small neural network to recognize handwritten digits, then serves it ov
 | | Training | Inference |
 |---|---|---|
 | Script | `digits/train.py` | `digits/server.py` |
+| Kubernetes object | Job | Deployment with 2 replicas and a Service |
 | Lifetime | Runs until it finishes | Runs until it's stopped |
 | Work | 60 passes over the dataset | One pass per request |
 | Access to `/models` | Writes the checkpoint and weights | Only reads the weights |
-| After a crash | Resumes from the last checkpoint | Reloads the weights and keeps serving |
+| When a pod dies | Stops, then resumes from the last checkpoint | The other replica keeps answering |
 
 Training saves a checkpoint every 5 epochs, so an interrupted run resumes where it left off, both locally and as a Kubernetes Job.
  
@@ -96,7 +97,7 @@ The weights are only read at startup, so restart the server after training again
 Start the training and follow it:
  
 ```bash
-kubectl apply -f k8s/
+kubectl apply -f k8s/storage.yaml -f k8s/job.yaml
 kubectl get pv,pvc
 kubectl logs -f job/train-digits
 ```
@@ -111,28 +112,87 @@ kubectl logs -f job/train-digits
  
 `--force` simulates a crash. Without it, the script keeps training for up to 30 seconds, because Python ignores `SIGTERM` when it runs as PID 1.
  
-### Notes
+## Serve on Kubernetes
+
+| File | Purpose |
+|---|---|
+| `k8s/deployment.yaml` | Runs 2 replicas of the inference server, with the volume mounted as read-only |
+| `k8s/service.yaml` | Gives the replicas a single address inside the cluster, `http://digits-api` |
+
+Wait for the training to finish before deploying. Without the weights, the pods crash on startup:
+
+```bash
+kubectl wait --for=condition=complete job/train-digits --timeout=30m
+kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml
+kubectl rollout status deployment/digits-api
+```
+
+Send 10 requests from a temporary pod:
+
+```bash
+kubectl run test --rm -it --restart=Never --image=curlimages/curl --command -- sh -c '
+for i in $(seq 10); do
+  curl -sS http://digits-api/predict -d "{\"pixels\": [0,0,2,12,12,12,9,2,0,0,9,15,12,13,16,5,0,0,12,8,0,8,10,0,0,1,16,3,3,15,2,0,0,1,3,0,12,7,0,0,0,0,0,4,13,0,0,0,0,0,0,13,9,0,0,0,0,0,3,15,3,0,0,0]}"
+  echo
+done'
+```
+
+The `pod` field shows which replica answered. Requests are spread at random, so the split isn't exactly even. If the command times out, run it again: the node may still be downloading the `curl` image.
+
+To test availability, send requests for 30 seconds:
+
+```bash
+kubectl run test --rm -it --restart=Never --image=curlimages/curl --command -- sh -c '
+for i in $(seq 60); do
+  curl -sS -m 3 http://digits-api/healthz -o /dev/null -w "%{http_code}\n"
+  sleep 0.5
+done'
+```
+
+Meanwhile, delete one of the pods from another terminal:
+
+```bash
+kubectl get pods -l app=digits-api
+kubectl delete pod <pod-name>
+```
+
+The other replica keeps answering while the Deployment creates a new pod. In my test, a single request failed at the moment the pod was deleted.
+
+## Kubernetes notes
  
 - **Lab use only:** `hostPath` ties the data to one node. Use a StorageClass on a real cluster.
 - **Permissions:** the image runs as UID 1000, and `fsGroup` doesn't apply to `hostPath`, so an init container changes the owner of `/models`.
 - **CPU:** the request is low so the pod fits on a small node. Training slows down when the node is busy.
 - **Changing the Job:** its pod template is immutable. Run `kubectl delete job train-digits` before applying changes; the checkpoint is kept.
+- **Updating the model:** after training again, run `kubectl rollout restart deployment/digits-api` to load the new weights.
+- **Stopping a pod:** the server exits as soon as it gets `SIGTERM`, so the Service can still send it a request for an instant. A `preStop` delay would close that gap.
  
-### Use your own image
- 
-The Job pulls the public image `ghcr.io/fredydlemus/digits-train:0.1.0`, so you don't need to build anything to run it.
- 
-If you change the code, push the image to your own registry. For example, on GitHub Container Registry:
- 
+## Use your own images
+
+The manifests pull two public images, so you don't need to build anything to run them:
+
+- `ghcr.io/fredydlemus/digits-train:0.1.0`
+- `ghcr.io/fredydlemus/digits-inference:0.1.0`
+
+If you change the code, push the images to your own registry. For example, on GitHub Container Registry:
+
 ```bash
-export IMAGE=ghcr.io/<your-github-username>/digits-train:0.1.0
- 
+export REGISTRY=ghcr.io/<your-github-username>
+
 docker login ghcr.io -u <your-github-username>
-docker build --platform linux/amd64 -f Dockerfile.train -t "$IMAGE" .
-docker push "$IMAGE"
+
+docker build --platform linux/amd64 -f Dockerfile.train -t "$REGISTRY/digits-train:0.1.0" .
+docker push "$REGISTRY/digits-train:0.1.0"
+
+docker build --platform linux/amd64 -f Dockerfile.inference -t "$REGISTRY/digits-inference:0.1.0" .
+docker push "$REGISTRY/digits-inference:0.1.0"
 ```
- 
-Log in with a classic personal access token that has the `write:packages` scope, and write your username in lowercase in the image name. Then set your image in both places in `k8s/job.yaml` (`fix-permissions` and `train`), and make the package public or add an `imagePullSecret`.
+
+Log in with a classic personal access token that has the `write:packages` scope, and write your username in lowercase in the image names. Then:
+
+1. Set your training image in both places in `k8s/job.yaml` (`fix-permissions` and `train`).
+2. Set your inference image in `k8s/deployment.yaml`.
+3. Make both packages public or add an `imagePullSecret`.
 
 ## Configuration
  
@@ -154,6 +214,6 @@ rm -f models/*
 docker volume rm digits-models
  
 # Kubernetes (run the second command on the node)
-kubectl delete job train-digits
+kubectl delete job/train-digits deployment/digits-api
 sudo rm -f /opt/models/*
 ```
