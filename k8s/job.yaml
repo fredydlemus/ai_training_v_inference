@@ -4,6 +4,13 @@ metadata:
   name: train-digits
 spec:
   backoffLimit: 3
+  podFailurePolicy:
+    rules:
+      - action: FailJob
+        onExitCodes:
+          - containerName: train
+            operator: In
+            values: [3]
   template:
     spec:
       restartPolicy: Never
@@ -21,6 +28,8 @@ spec:
           env:
             - name: EPOCHS
               value: "60"
+            - name: MIN_ACCURACY
+              value: "0.95"
             - name: OMP_NUM_THREADS
               value: "1"
           resources:
