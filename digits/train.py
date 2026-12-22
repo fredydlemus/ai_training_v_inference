@@ -55,5 +55,9 @@ if accuracy < MIN_ACCURACY:
 layers = {}
 for i, (w, b) in enumerate(zip(model.coefs_, model.intercepts_)):
     layers[f"w{i}"], layers[f"b{i}"] = w.astype(np.float32), b.astype(np.float32)
-np.savez(WEIGHTS, **layers)
+
+tmp = WEIGHTS + ".tmp"
+with open(tmp, "wb") as f:
+    np.savez(f, **layers)
+os.replace(tmp, WEIGHTS)
 print(f"Saved {WEIGHTS} ({os.path.getsize(WEIGHTS) / 1024 / 1024:.1f} MiB)", flush=True)

@@ -8,9 +8,9 @@ spec:
     rules:
       - action: FailJob
         onExitCodes:
-          - containerName: train
-            operator: In
-            values: [3]
+          containerName: train
+          operator: In
+          values: [3]
   template:
     spec:
       restartPolicy: Never
