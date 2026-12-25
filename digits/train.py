@@ -2,6 +2,7 @@ import os
 import time
 import sys
 from datetime import datetime, timezone
+import json
 
 import joblib
 import numpy as np
@@ -72,7 +73,7 @@ metrics = {
     "image_version": IMAGE_VERSION,
     "sklearn_version": sklearn.__version__,
 }
-write_atomic(f"{version_dir}/metrics.json", lambda f: f.write((str(metrics) + "\n").encode("utf-8")))
+write_atomic(f"{version_dir}/metrics.json", lambda f: f.write(json.dumps(metrics, indent=2).encode()))
 
 if not metrics["exported"]:
     print(f"Test accuracy {accuracy:.3f} is below the minimum {MIN_ACCURACY:.3f}, not exporting", flush=True)

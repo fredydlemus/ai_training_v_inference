@@ -18,7 +18,7 @@ if not MODEL_VERSION:
         raise SystemExit(f"No {MODEL_DIR}/latest file: train a model first or set MODEL_VERSION")
 
 start = time.time()
-weights = np.load(f"{MODEL_DIR}/versions/{MODEL_VERSION}/digits_weights.npz")
+weights = np.load(f"{MODEL_DIR}/versions/{MODEL_VERSION}/digits-weights.npz")
 layers = [(weights[f"w{i}"], weights[f"b{i}"]) for i in range(len(weights.files) // 2)]
 print(f"Version {MODEL_VERSION} loaded in {(time.time() - start) * 1000:.0f} ms, serving on port 8000", flush=True)
 
