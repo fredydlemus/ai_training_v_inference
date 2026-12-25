@@ -12,6 +12,9 @@ RUN useradd --uid 1000 --create-home app \
 
 COPY digits/train.py ./
 
+ARG IMAGE_VERSION=dev
+ENV IMAGE_VERSION=${IMAGE_VERSION}
+
 USER 1000
 
 CMD ["python", "train.py"]
