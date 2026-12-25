@@ -8,11 +8,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models")
+MODEL_VERSION = os.environ.get("MODEL_VERSION")
+
+if not MODEL_VERSION:
+    try:
+        with open(f"{MODEL_DIR}/latest") as f:
+            MODEL_VERSION = f.read().strip()
+    except FileNotFoundError:
+        raise SystemExit(f"No {MODEL_DIR}/latest file: train a model first or set MODEL_VERSION")
 
 start = time.time()
-weights = np.load(f"{MODEL_DIR}/digits-weights.npz")
+weights = np.load(f"{MODEL_DIR}/versions/{MODEL_VERSION}/digits_weights.npz")
 layers = [(weights[f"w{i}"], weights[f"b{i}"]) for i in range(len(weights.files) // 2)]
-print(f"Weights loaded in {(time.time() - start) * 1000:.0f} ms, serving on port 8000", flush=True)
+print(f"Version {MODEL_VERSION} loaded in {(time.time() - start) * 1000:.0f} ms, serving on port 8000", flush=True)
 
 def predict(x):
     for w, b in layers[:-1]:
@@ -44,7 +52,7 @@ class Handler(BaseHTTPRequestHandler):
 
         t = time.perf_counter()
         digit, confidence = predict(pixels)
-        reply = {"digit": digit, "confidence": round(confidence, 3), 
+        reply = {"digit": digit, "confidence": round(confidence, 3), "model_version": MODEL_VERSION,
         "inference_ms": round((time.perf_counter() - t)*1000, 2), "pod": os.environ.get("HOSTNAME", "local")}
         data = json.dumps(reply).encode()
         self.send_response(200)
