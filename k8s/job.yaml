@@ -16,7 +16,7 @@ spec:
       restartPolicy: Never
       initContainers:
         - name: fix-permissions
-          image: ghcr.io/fredydlemus/digits-train:0.1.0
+          image: ghcr.io/fredydlemus/digits-train:0.2.0
           command: ["chown", "1000:1000", "/models"]
           securityContext:
             runAsUser: 0
@@ -24,7 +24,7 @@ spec:
             - { name: models, mountPath: /models }
       containers:
         - name: train
-          image: ghcr.io/fredydlemus/digits-train:0.1.0
+          image: ghcr.io/fredydlemus/digits-train:0.2.0
           env:
             - name: EPOCHS
               value: "60"
