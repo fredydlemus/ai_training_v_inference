@@ -8,10 +8,10 @@ Trains a small neural network to recognize handwritten digits, then serves it ov
 | Kubernetes object | Job | Deployment with 2 replicas and a Service |
 | Lifetime | Runs until it finishes | Runs until it's stopped |
 | Work | 60 passes over the dataset | One pass per request |
-| Access to `/models` | Writes the checkpoint and weights | Only reads the weights |
+| Access to `/models` | Writes the checkpoint and a new version per run | Only reads one version |
 | When a pod dies | Stops, then resumes from the last checkpoint | The other replica keeps answering |
 
-Training saves a checkpoint every 5 epochs, so an interrupted run resumes where it left off, both locally and as a Kubernetes Job. It only exports the weights if the test accuracy reaches `MIN_ACCURACY`.
+Training saves a checkpoint every 5 epochs, so an interrupted run resumes where it left off, both locally and as a Kubernetes Job. It only exports the weights if the test accuracy reaches `MIN_ACCURACY`. Each run is saved as a new version with its metrics, and the server loads the latest one unless you pin another.
  
 ## Train with Python
  
@@ -53,7 +53,7 @@ The first line should be `Resuming from checkpoint at epoch 10`, or the last mul
 
 ## Run the inference server
 
-Train the model first: the server needs the exported weights and doesn't start without them.
+Train the model first: the server needs an exported version and doesn't start without one.
 
 With Python, using the weights in `./models`:
 
@@ -77,7 +77,7 @@ curl -sS localhost:8000/predict -d '{"pixels": [0,0,2,12,12,12,9,2,0,0,9,15,12,1
 The response looks like this; `pod` is the name of the container or pod that answered:
 
 ```json
-{"digit": 7, "confidence": 0.999, "inference_ms": 0.49, "pod": "2e7182c59a60"}
+{"digit": 7, "confidence": 0.999, "model_version": "20261226T120000Z", "inference_ms": 0.49, "pod": "2e7182c59a60"}
 ```
 
 | Request | Response |
@@ -85,7 +85,32 @@ The response looks like this; `pod` is the name of the container or pod that ans
 | `GET /healthz` | `200` once the weights are loaded |
 | `POST /predict` | `200` with the prediction, or `400` if the input isn't valid |
 
-The weights are only read at startup, so restart the server after training again.
+The server loads a version only at startup, so restart it after training again to serve the new one.
+
+## Model versions
+
+Each training run gets its own folder, named after the UTC time it finished:
+
+```
+models/
+  checkpoint.joblib          # only while a run is unfinished or was rejected
+  latest                     # the version the server loads by default
+  versions/
+    20261226T120000Z/
+      digits-weights.npz     # only if the accuracy reached MIN_ACCURACY
+      metrics.json
+```
+
+`metrics.json` records the test accuracy, the threshold, whether the weights were exported, the training settings, the image version and the scikit-learn version. Rejected runs keep their metrics too, so you can see every attempt.
+
+`latest` only changes once a new version is complete. After an export, the checkpoint is deleted, so the next run trains a new model.
+
+To serve another version, set `MODEL_VERSION`. On Kubernetes:
+
+```bash
+kubectl set env deployment/digits-api MODEL_VERSION=20261226T120000Z
+kubectl set env deployment/digits-api MODEL_VERSION-   # back to latest
+```
 
 ## Train on Kubernetes
  
@@ -119,7 +144,7 @@ kubectl get pods -l job-name=train-digits
 kubectl get job train-digits -o jsonpath='{range .status.conditions[*]}{.type}={.reason}{"\n"}{end}'
 ```
 
-There is a single failed pod, the reason is `PodFailurePolicy`, and `/opt/models` keeps the weights from the previous run, if there are any.
+There is a single failed pod, the reason is `PodFailurePolicy`, the new version folder only has `metrics.json`, and `latest` still points to the previous version, if there is one.
  
 ## Serve on Kubernetes
 
@@ -128,7 +153,7 @@ There is a single failed pod, the reason is `PodFailurePolicy`, and `/opt/models
 | `k8s/deployment.yaml` | Runs 2 replicas of the inference server, with the volume mounted as read-only |
 | `k8s/service.yaml` | Gives the replicas a single address inside the cluster, `http://digits-api` |
 
-Wait for the training to finish before deploying. Without the weights, the pods crash on startup:
+Wait for the training to finish before deploying. Without an exported version, the pods crash on startup:
 
 ```bash
 kubectl wait --for=condition=complete job/train-digits --timeout=30m
@@ -165,7 +190,7 @@ kubectl get pods -l app=digits-api
 kubectl delete pod <pod-name>
 ```
 
-The other replica keeps answering while the Deployment creates a new pod. In my test, a single request failed at the moment the pod was deleted.
+The other replica keeps answering while the Deployment creates a new pod. Before the `preStop` hook was added, a single request failed in my test at the moment the pod was deleted. The hook makes the pod wait 5 seconds before it stops, so the Service stops sending it requests first.
 
 ## Kubernetes notes
  
@@ -173,8 +198,8 @@ The other replica keeps answering while the Deployment creates a new pod. In my 
 - **Permissions:** the image runs as UID 1000, and `fsGroup` doesn't apply to `hostPath`, so an init container changes the owner of `/models`.
 - **CPU:** the request is low so the pod fits on a small node. Training slows down when the node is busy.
 - **Changing the Job:** its pod template is immutable. Run `kubectl delete job train-digits` before applying changes; the checkpoint is kept.
-- **Updating the model:** after training again, run `kubectl rollout restart deployment/digits-api` to load the new weights.
-- **Stopping a pod:** the server exits as soon as it gets `SIGTERM`, so the Service can still send it a request for an instant. A `preStop` delay would close that gap.
+- **Updating the model:** after training again, run `kubectl rollout restart deployment/digits-api` to load the version in `latest`.
+- **Stopping a pod:** a `preStop` hook waits 5 seconds before the server gets `SIGTERM`, so the Service stops sending it traffic first.
  
 ## Build and publish with GitHub Actions
 
@@ -230,23 +255,24 @@ Log in with a classic personal access token that has the `write:packages` scope,
 |---|---|---|
 | `EPOCHS` | `60` | Total number of epochs (training only) |
 | `HIDDEN_LAYERS` | `2048,1024` | Hidden layer sizes; use `128,64` for quick runs (training only) |
-| `MODEL_DIR` | `/models` | Where the checkpoint and weights are stored |
+| `MODEL_DIR` | `/models` | Where the checkpoint and the model versions are stored |
+| `MODEL_VERSION` | Empty | Version to serve; empty means the one in `latest` (inference only) |
 | `MIN_ACCURACY` | `0.95` | Minimum test accuracy to export the weights, from 0 to 1 (training only) |
  
 If you change `HIDDEN_LAYERS`, delete the existing checkpoint first; otherwise the script stops with an error.
 
-If the test accuracy is below `MIN_ACCURACY`, the script exits with code 3 and doesn't export the weights, so the server keeps the previous ones, if there are any. The weights are written to a temporary file and then renamed, so the server never loads a half-written file.
+If the test accuracy is below `MIN_ACCURACY`, the script exits with code 3 and doesn't export the weights, so `latest` keeps pointing to the previous version, if there is one. The weights are written to a temporary file and then renamed, so the server never loads a half-written file.
  
 ## Start from scratch
  
 ```bash
 # Python
-rm -f models/*
+rm -rf models/*
  
 # Docker
 docker volume rm digits-models
  
 # Kubernetes (run the second command on the node)
 kubectl delete job/train-digits deployment/digits-api
-sudo rm -f /opt/models/*
+sudo rm -rf /opt/models/*
 ```
