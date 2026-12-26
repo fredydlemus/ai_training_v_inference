@@ -12,7 +12,7 @@ spec:
     spec:
       containers:
         - name: api
-          image: ghcr.io/fredydlemus/digits-inference:0.1.0
+          image: ghcr.io/fredydlemus/digits-inference:0.2.0
           env:
             - name: OMP_NUM_THREADS
               value: "1"

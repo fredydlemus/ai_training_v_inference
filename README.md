@@ -30,8 +30,8 @@ python digits/train.py
 ## Train with Docker
  
 ```bash
-docker build -f Dockerfile.train -t digits-train:0.1.0 .
-docker run --name t1 -v digits-models:/models digits-train:0.1.0
+docker build -f Dockerfile.train -t digits-train:0.2.0 .
+docker run --name t1 -v digits-models:/models digits-train:0.2.0
 ```
  
 ## Test resuming
@@ -46,7 +46,7 @@ docker rm t1
 Then start a new one with the same volume:
  
 ```bash
-docker run --rm -v digits-models:/models digits-train:0.1.0
+docker run --rm -v digits-models:/models digits-train:0.2.0
 ```
  
 The first line should be `Resuming from checkpoint at epoch 10`, or the last multiple of 5 that was saved.
@@ -64,8 +64,8 @@ MODEL_DIR=./models python digits/server.py
 Or with Docker, using the weights in the `digits-models` volume:
 
 ```bash
-docker build -f Dockerfile.inference -t digits-inference:0.1.0 .
-docker run --rm --name inference -p 8000:8000 -v digits-models:/models:ro digits-inference:0.1.0
+docker build -f Dockerfile.inference -t digits-inference:0.2.0 .
+docker run --rm --name inference -p 8000:8000 -v digits-models:/models:ro digits-inference:0.2.0
 ```
 
 Send it an image from another terminal. Each image is 64 pixels (8x8) with values from 0 to 16:
@@ -226,8 +226,8 @@ If a package already existed before the workflow published it, give the reposito
 
 The manifests pull two public images, so you don't need to build anything to run them:
 
-- `ghcr.io/fredydlemus/digits-train:0.1.0`
-- `ghcr.io/fredydlemus/digits-inference:0.1.0`
+- `ghcr.io/fredydlemus/digits-train:0.2.0`
+- `ghcr.io/fredydlemus/digits-inference:0.2.0`
 
 If you change the code, push the images to your own registry. In a fork, the workflow above does it for you when you push a `v*` tag, and publishes them under your own account. To push them by hand, for example to GitHub Container Registry:
 
@@ -236,11 +236,11 @@ export REGISTRY=ghcr.io/<your-github-username>
 
 docker login ghcr.io -u <your-github-username>
 
-docker build --platform linux/amd64 -f Dockerfile.train -t "$REGISTRY/digits-train:0.1.0" .
-docker push "$REGISTRY/digits-train:0.1.0"
+docker build --platform linux/amd64 -f Dockerfile.train -t "$REGISTRY/digits-train:0.2.0" .
+docker push "$REGISTRY/digits-train:0.2.0"
 
-docker build --platform linux/amd64 -f Dockerfile.inference -t "$REGISTRY/digits-inference:0.1.0" .
-docker push "$REGISTRY/digits-inference:0.1.0"
+docker build --platform linux/amd64 -f Dockerfile.inference -t "$REGISTRY/digits-inference:0.2.0" .
+docker push "$REGISTRY/digits-inference:0.2.0"
 ```
 
 Log in with a classic personal access token that has the `write:packages` scope, and write your username in lowercase in the image names. Then:
